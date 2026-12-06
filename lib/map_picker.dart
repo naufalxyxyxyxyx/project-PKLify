@@ -319,7 +319,7 @@ class _MapPickerPageState extends State<MapPickerPage> {
                         bottom: 0,
                         left: 0,
                         child: ColoredBox(
-                          color: Colors.white,
+                          color: const Color(0xE6111820),
                           child: InkWell(
                             onTap: () =>
                                 link('https://www.openstreetmap.org/copyright'),
@@ -327,7 +327,10 @@ class _MapPickerPageState extends State<MapPickerPage> {
                               padding: EdgeInsets.all(5),
                               child: Text(
                                 '© OpenStreetMap contributors',
-                                style: TextStyle(fontSize: 11),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.white,
+                                ),
                               ),
                             ),
                           ),
@@ -341,7 +344,7 @@ class _MapPickerPageState extends State<MapPickerPage> {
                     padding: EdgeInsets.symmetric(horizontal: 12),
                     child: Text(
                       'Sebagian peta gagal dimuat. Periksa internet dan buka ulang peta sebelum memastikan titik.',
-                      style: TextStyle(color: Colors.red),
+                      style: TextStyle(color: Color(0xFFF09A9A)),
                     ),
                   ),
                 Padding(

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -22,7 +23,7 @@ void main() {
   runApp(const PklifyApp());
 }
 
-const blue = Color(0xFF2864DC);
+const blue = brandBlue;
 
 class PklifyApp extends StatefulWidget {
   const PklifyApp({super.key});
@@ -111,8 +112,19 @@ class _LoginState extends State<Login> {
                     child: Container(
                       padding: const EdgeInsets.all(18),
                       decoration: BoxDecoration(
-                        color: blue,
+                        gradient: const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [brandBlue, brandTeal],
+                        ),
                         borderRadius: BorderRadius.circular(24),
+                        boxShadow: [
+                          BoxShadow(
+                            color: brandBlue.withValues(alpha: .18),
+                            blurRadius: 20,
+                            offset: const Offset(0, 8),
+                          ),
+                        ],
                       ),
                       child: const Icon(
                         Icons.school_rounded,
@@ -130,7 +142,7 @@ class _LoginState extends State<Login> {
                   const Text(
                     'Teman perjalanan PKL kamu.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Color(0xFF586982), height: 1.6),
+                    style: TextStyle(color: mutedInk, height: 1.6),
                   ),
                   const SizedBox(height: 30),
                   const Text(
@@ -140,7 +152,7 @@ class _LoginState extends State<Login> {
                   const SizedBox(height: 6),
                   const Text(
                     'Pilih peran dan masuk untuk melanjutkan kegiatan.',
-                    style: TextStyle(color: Color(0xFF586982), height: 1.5),
+                    style: TextStyle(color: mutedInk, height: 1.5),
                   ),
                   const SizedBox(height: 20),
                   Wrap(
@@ -218,7 +230,7 @@ class _LoginState extends State<Login> {
                         liveRegion: true,
                         child: Text(
                           error!,
-                          style: const TextStyle(color: Colors.red),
+                          style: const TextStyle(color: Color(0xFFF09A9A)),
                         ),
                       ),
                     ),
@@ -253,7 +265,7 @@ class _LoginState extends State<Login> {
                   const Text(
                     'Gunakan akun yang dibuat admin sekolah.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12, color: Color(0xFF586982)),
+                    style: TextStyle(fontSize: 12, color: mutedInk),
                   ),
                 ],
               ),
@@ -374,7 +386,7 @@ class _DataFormState extends State<DataForm> {
           ),
         ),
         if (error != null)
-          Text(error!, style: const TextStyle(color: Colors.red)),
+          Text(error!, style: const TextStyle(color: Color(0xFFF09A9A))),
         FilledButton(
           onPressed: busy ? null : save,
           child: Text(busy ? 'Menyimpan…' : 'Simpan'),
@@ -396,6 +408,7 @@ class _HomeState extends State<Home> {
   Json? data;
   String? error;
   bool loading = true;
+  bool backupBusy = false;
   int index = 0;
   Future<void>? _refreshInFlight;
   DateTime? _lastRefresh;
@@ -479,6 +492,183 @@ class _HomeState extends State<Home> {
     if (mounted) widget.logout();
   }
 
+  Future<void> exportLocalBackup() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Simpan salinan data?'),
+        content: const Text(
+          'Berkas cadangan berisi akun, aktivitas, nilai, dan lampiran. '
+          'Simpan di tempat aman dan jangan bagikan kepada orang lain.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Lanjutkan'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final result = await Api.call('backup_export');
+      final bytes = result['bytes'] as Uint8List;
+      final saved = await FilePicker.saveFile(
+        fileName: 'pklify-cadangan-${day()}.json',
+        bytes: bytes,
+        mimeType: 'application/json',
+      );
+      if (!mounted || saved == null) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Cadangan PKLify berhasil disimpan.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  Future<void> restoreLocalBackup() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Pulihkan cadangan?'),
+        content: const Text(
+          'Data lokal saat ini akan diganti oleh isi berkas cadangan. '
+          'Pastikan kamu sudah mengekspor cadangan terbaru sebelum melanjutkan. '
+          'Setelah berhasil, kamu akan diminta masuk kembali.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Pilih berkas'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => backupBusy = true);
+    try {
+      final picked = await FilePicker.pickFiles(
+        dialogTitle: 'Pilih cadangan PKLify',
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+      );
+      if (!mounted || picked.isEmpty) return;
+      final file = picked.first;
+      final fileSize = await file.length();
+      if (fileSize == null || fileSize > 60 * 1024 * 1024) {
+        throw ApiError(
+          'Berkas tidak dapat dibaca atau ukurannya terlalu besar.',
+        );
+      }
+      final bytes = await file.readAsBytes();
+      final decoded = jsonDecode(utf8.decode(bytes));
+      if (decoded is! Map<String, dynamic>) {
+        throw ApiError('Format berkas cadangan tidak valid.');
+      }
+      await Api.call('backup_restore', {'backup': decoded});
+      if (mounted) widget.logout();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    } finally {
+      if (mounted) setState(() => backupBusy = false);
+    }
+  }
+
+  Future<void> openNotifications() async {
+    final notifications = rows(data?['notifications']);
+    final unread = (data?['unread_notifications'] as num?)?.toInt() ?? 0;
+    String title(Json item) => switch (item['action']) {
+      'pemeriksaan' => 'Aktivitas diperiksa guru',
+      'location_review' => 'Pengajuan tempat PKL diperiksa',
+      'penempatan_diubah' => 'Penempatan PKL diperbarui',
+      'nilai_diterbitkan' => 'Nilai akhir diterbitkan',
+      'activity' => 'Aktivitas siswa baru',
+      'location_request' => 'Pengajuan tempat PKL baru',
+      'location_set' => 'Titik tempat PKL diperbarui',
+      'akun_dibuat' => 'Akun baru dibuat',
+      _ => 'Pembaruan PKLify',
+    };
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.sizeOf(context).height * .68,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 8, 20, 12),
+                child: Text(
+                  'Pemberitahuan',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                ),
+              ),
+              Expanded(
+                child: notifications.isEmpty
+                    ? const Center(
+                        child: EmptyState(
+                          'Belum ada pemberitahuan',
+                          'Pembaruan kegiatan PKL akan muncul di sini.',
+                        ),
+                      )
+                    : ListView.separated(
+                        itemCount: notifications.length,
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (context, i) {
+                          final item = notifications[i];
+                          final studentName = item['student_name'];
+                          final actor = accountLabel(item['nama']);
+                          return ListTile(
+                            leading: Icon(
+                              item['unread'] == true
+                                  ? Icons.notifications_active_outlined
+                                  : Icons.notifications_none_rounded,
+                              color: item['unread'] == true
+                                  ? brandBlue
+                                  : mutedInk,
+                            ),
+                            title: Text(title(item)),
+                            subtitle: Text(
+                              [
+                                if (studentName != null)
+                                  accountLabel(studentName),
+                                if (actor.isNotEmpty) actor,
+                                '${item['detail'] ?? ''}',
+                                '${item['created_at'] ?? ''}',
+                              ].join(' • '),
+                            ),
+                            isThreeLine: true,
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || unread == 0 || !Api.localMode) return;
+    try {
+      await Api.call('mark_notifications_read');
+      await refresh();
+    } catch (_) {
+      // Keep the badge visible if marking the notices as read fails.
+    }
+  }
+
   Future<void> confirmLogout() async {
     final leave = await showDialog<bool>(
       context: context,
@@ -549,7 +739,7 @@ class _HomeState extends State<Home> {
             const SizedBox(height: 8),
             Text(
               '${a['student_name'] ?? ''} • ${a['tanggal']} • ${a['kind']}',
-              style: const TextStyle(fontSize: 12, color: Color(0xFF586982)),
+              style: const TextStyle(fontSize: 12, color: mutedInk),
             ),
             const SizedBox(height: 10),
             StatusLabel('${a['status']}'),
@@ -856,19 +1046,26 @@ class _HomeState extends State<Home> {
     final p = s?['placement'];
     final requests = rows(s?['locations']);
     final latest = requests.isEmpty ? null : requests.first;
-    final proposed =
-        latest != null &&
-        ['menunggu', 'perlu_revisi'].contains(latest['status']);
+    final latestRequest = latest ?? <String, dynamic>{};
+    final proposed = [
+      'menunggu',
+      'perlu_revisi',
+    ].contains(latestRequest['status']);
+    final rejected = latestRequest['status'] == 'ditolak';
     final hasActive = p?['latitude'] != null && p?['longitude'] != null;
     final place = proposed
-        ? latest['tempat']
+        ? latestRequest['tempat']
+        : rejected
+        ? 'Pengajuan ditolak'
         : hasActive
         ? p['tempat']
         : null;
     final status = proposed
-        ? latest['status'] == 'menunggu'
+        ? latestRequest['status'] == 'menunggu'
               ? 'Menunggu persetujuan guru'
               : 'Perlu perbaikan'
+        : rejected
+        ? 'Pengajuan ditolak'
         : hasActive
         ? 'Disetujui'
         : 'Belum mengajukan';
@@ -892,6 +1089,23 @@ class _HomeState extends State<Home> {
             ? Icons.admin_panel_settings_rounded
             : Icons.supervisor_account_rounded,
       ),
+      if (admin && Api.localMode) ...[
+        heading('Cadangan data'),
+        const Text(
+          'Simpan salinan data PKLify beserta lampiran ke berkas JSON.',
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: loading || backupBusy ? null : exportLocalBackup,
+          icon: const Icon(Icons.download_rounded),
+          label: const Text('Ekspor cadangan lokal'),
+        ),
+        OutlinedButton.icon(
+          onPressed: loading || backupBusy ? null : restoreLocalBackup,
+          icon: const Icon(Icons.restore_rounded),
+          label: Text(backupBusy ? 'Memulihkan…' : 'Pulihkan dari cadangan'),
+        ),
+      ],
       if (student) ...[
         heading('Tempat PKL'),
         Card(
@@ -929,10 +1143,7 @@ class _HomeState extends State<Home> {
                   ),
                   Text(
                     '${workDays(p['work_days'])} • ${p['start_time']}–${p['end_time']}',
-                    style: const TextStyle(
-                      color: Color(0xFF586982),
-                      height: 1.5,
-                    ),
+                    style: const TextStyle(color: mutedInk, height: 1.5),
                   ),
                 ],
               ],
@@ -941,10 +1152,12 @@ class _HomeState extends State<Home> {
         ),
       ],
       if (student && s != null) ...[
-        if (proposed && '${latest['alamat'] ?? ''}'.isNotEmpty)
-          Text('Alamat pengajuan: ${latest['alamat']}'),
-        if (proposed && latest['status'] == 'perlu_revisi')
-          Text('Catatan guru: ${latest['feedback'] ?? ''}'),
+        if (proposed && '${latestRequest['alamat'] ?? ''}'.isNotEmpty)
+          Text('Alamat pengajuan: ${latestRequest['alamat']}'),
+        if (rejected && '${latestRequest['feedback'] ?? ''}'.isNotEmpty)
+          Text('Alasan penolakan: ${latestRequest['feedback']}'),
+        if (proposed && latestRequest['status'] == 'perlu_revisi')
+          Text('Catatan guru: ${latestRequest['feedback'] ?? ''}'),
         if (proposed)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
@@ -962,6 +1175,8 @@ class _HomeState extends State<Home> {
                 ? 'Lihat pengajuan tempat PKL'
                 : latest?['status'] == 'perlu_revisi'
                 ? 'Perbaiki pengajuan tempat PKL'
+                : latest?['status'] == 'ditolak'
+                ? 'Ajukan ulang tempat PKL'
                 : hasActive
                 ? 'Detail dan perubahan tempat PKL'
                 : 'Ajukan tempat PKL',
@@ -1057,6 +1272,15 @@ class _HomeState extends State<Home> {
       appBar: AppBar(
         title: Text('PKLify • ${labels[index]}'),
         actions: [
+          IconButton(
+            onPressed: loading ? null : openNotifications,
+            tooltip: 'Pemberitahuan',
+            icon: Badge(
+              isLabelVisible: (data?['unread_notifications'] ?? 0) > 0,
+              label: Text('${data?['unread_notifications'] ?? 0}'),
+              child: const Icon(Icons.notifications_none_rounded),
+            ),
+          ),
           IconButton(
             onPressed: loading ? null : refresh,
             icon: const Icon(Icons.refresh),
@@ -1428,7 +1652,10 @@ class _ActivityFormState extends State<ActivityForm> {
         if (error != null)
           Padding(
             padding: const EdgeInsets.all(12),
-            child: Text(error!, style: const TextStyle(color: Colors.red)),
+            child: Text(
+              error!,
+              style: const TextStyle(color: Color(0xFFF09A9A)),
+            ),
           ),
         const SizedBox(height: 16),
         FilledButton(
@@ -1587,7 +1814,7 @@ class _ActivityDetailState extends State<ActivityDetail> {
               ),
             ),
           if (error != null)
-            Text(error!, style: const TextStyle(color: Colors.red)),
+            Text(error!, style: const TextStyle(color: Color(0xFFF09A9A))),
           if (widget.teacher && a['kind'] != 'dokumentasi') ...[
             FilledButton(
               onPressed: () => review('disetujui'),

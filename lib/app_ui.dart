@@ -1,8 +1,14 @@
 import 'package:flutter/material.dart';
 
-const brandBlue = Color(0xFF245BDB);
-const brandTeal = Color(0xFF087F83);
-const ink = Color(0xFF182B49);
+// Dark palette with softened blue and teal accents to reduce glare.
+const brandBlue = Color(0xFF89AFE3);
+const brandTeal = Color(0xFF83BDB4);
+const ink = Color(0xFFE3EAF2);
+const mutedInk = Color(0xFFA5B2C1);
+const pageBackground = Color(0xFF111820);
+const lineColor = Color(0xFF303D4A);
+const cardSurface = Color(0xFF1B2530);
+const softSurface = Color(0xFF222F3D);
 
 class ProfileIdentityCard extends StatelessWidget {
   const ProfileIdentityCard({
@@ -23,7 +29,7 @@ class ProfileIdentityCard extends StatelessWidget {
       gradient: const LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [Color(0xFF183E9E), Color(0xFF2864DC), Color(0xFF087F83)],
+        colors: [Color(0xFF263C58), Color(0xFF2D4B68), Color(0xFF28534F)],
       ),
       boxShadow: [
         BoxShadow(
@@ -76,7 +82,7 @@ class ProfileIdentityCard extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: Colors.white.withValues(alpha: .15),
                       borderRadius: BorderRadius.circular(22),
                     ),
                     child: Icon(icon, color: brandBlue, size: 32),
@@ -144,7 +150,7 @@ class ProfileMenuItem extends StatelessWidget {
       leading: Container(
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: const Color(0xFFEAF0FF),
+          color: softSurface,
           borderRadius: BorderRadius.circular(14),
         ),
         child: Icon(icon, color: brandBlue),
@@ -188,25 +194,38 @@ String workDays(dynamic value) {
 }
 
 ThemeData appTheme() {
-  final scheme = ColorScheme.fromSeed(seedColor: brandBlue).copyWith(
-    primary: brandBlue,
-    secondary: brandTeal,
-    surface: Colors.white,
-    onSurface: ink,
-  );
+  final scheme =
+      ColorScheme.fromSeed(
+        brightness: Brightness.dark,
+        seedColor: brandBlue,
+      ).copyWith(
+        primary: brandBlue,
+        onPrimary: const Color(0xFF14202D),
+        secondary: brandTeal,
+        onSecondary: const Color(0xFF142320),
+        surface: cardSurface,
+        onSurface: ink,
+        surfaceContainerLowest: pageBackground,
+        surfaceContainerLow: cardSurface,
+        surfaceContainer: softSurface,
+        error: const Color(0xFFF09A9A),
+        onError: const Color(0xFF301515),
+      );
   final border = OutlineInputBorder(
     borderRadius: BorderRadius.circular(16),
-    borderSide: const BorderSide(color: Color(0xFFDCE4F0)),
+    borderSide: const BorderSide(color: lineColor),
   );
   return ThemeData(
     useMaterial3: true,
+    brightness: Brightness.dark,
     colorScheme: scheme,
-    scaffoldBackgroundColor: const Color(0xFFF4F7FC),
+    scaffoldBackgroundColor: pageBackground,
     appBarTheme: const AppBarTheme(
-      backgroundColor: Color(0xFFF4F7FC),
+      backgroundColor: pageBackground,
       foregroundColor: ink,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
+      centerTitle: false,
       titleTextStyle: TextStyle(
         fontSize: 19,
         fontWeight: FontWeight.w800,
@@ -215,18 +234,18 @@ ThemeData appTheme() {
     ),
     cardTheme: CardThemeData(
       elevation: 0,
-      color: Colors.white,
+      color: cardSurface,
       margin: const EdgeInsets.only(bottom: 12),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: const BorderSide(color: Color(0xFFE3EAF5)),
+        side: const BorderSide(color: lineColor),
       ),
       clipBehavior: Clip.antiAlias,
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: Colors.white,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+      fillColor: softSurface,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 17),
       border: border,
       enabledBorder: border,
       focusedBorder: border.copyWith(
@@ -248,9 +267,9 @@ ThemeData appTheme() {
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: Colors.white,
+      backgroundColor: cardSurface,
       elevation: 0,
-      indicatorColor: const Color(0xFFE3ECFF),
+      indicatorColor: const Color(0xFF34465A),
       height: 76,
       labelTextStyle: WidgetStateProperty.resolveWith(
         (states) => TextStyle(
@@ -258,15 +277,13 @@ ThemeData appTheme() {
           fontWeight: states.contains(WidgetState.selected)
               ? FontWeight.w800
               : FontWeight.w500,
-          color: states.contains(WidgetState.selected)
-              ? brandBlue
-              : const Color(0xFF586982),
+          color: states.contains(WidgetState.selected) ? brandBlue : mutedInk,
         ),
       ),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: ink,
+      backgroundColor: const Color(0xFF293746),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     ),
     listTileTheme: const ListTileThemeData(
@@ -276,11 +293,23 @@ ThemeData appTheme() {
         fontWeight: FontWeight.w700,
         color: ink,
       ),
-      subtitleTextStyle: TextStyle(
-        fontSize: 13,
-        height: 1.5,
-        color: Color(0xFF586982),
+      subtitleTextStyle: TextStyle(fontSize: 13, height: 1.5, color: mutedInk),
+    ),
+    chipTheme: ChipThemeData(
+      backgroundColor: cardSurface,
+      selectedColor: const Color(0xFF34465A),
+      side: const BorderSide(color: lineColor),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      labelStyle: const TextStyle(color: ink, fontWeight: FontWeight.w600),
+      secondaryLabelStyle: const TextStyle(
+        color: brandBlue,
+        fontWeight: FontWeight.w700,
       ),
+    ),
+    dividerTheme: const DividerThemeData(
+      color: lineColor,
+      thickness: 1,
+      space: 1,
     ),
   );
 }
@@ -295,7 +324,7 @@ class WelcomeCard extends StatelessWidget {
     decoration: BoxDecoration(
       borderRadius: BorderRadius.circular(24),
       gradient: const LinearGradient(
-        colors: [Color(0xFF214FC5), Color(0xFF087F83)],
+        colors: [Color(0xFF263C58), Color(0xFF28534F)],
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
       ),
@@ -362,7 +391,7 @@ class EmptyState extends StatelessWidget {
           Text(
             message,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Color(0xFF586982), height: 1.5),
+            style: const TextStyle(color: mutedInk, height: 1.5),
           ),
         ],
       ),
@@ -376,11 +405,11 @@ class StatusLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (label, color) = switch (status) {
-      'disetujui' => ('Disetujui', const Color(0xFF126C50)),
+      'disetujui' => ('Disetujui', const Color(0xFF8BC9A2)),
       'tersimpan' => ('Tersimpan', brandBlue),
-      'perlu_revisi' => ('Perlu perbaikan', const Color(0xFF905B00)),
-      'ditolak' => ('Ditolak', const Color(0xFFB12E43)),
-      'menunggu' => ('Menunggu', const Color(0xFF905B00)),
+      'perlu_revisi' => ('Perlu perbaikan', const Color(0xFFE4BD78)),
+      'ditolak' => ('Ditolak', const Color(0xFFE6959A)),
+      'menunggu' => ('Menunggu', const Color(0xFFE4BD78)),
       _ => (status.replaceAll('_', ' '), ink),
     };
     return Container(
@@ -442,7 +471,7 @@ class ActionCard extends StatelessWidget {
               subtitle,
               style: const TextStyle(
                 fontSize: 12,
-                color: Color(0xFF586982),
+                color: mutedInk,
                 height: 1.4,
               ),
             ),
@@ -489,10 +518,7 @@ class MetricStrip extends StatelessWidget {
                         const SizedBox(height: 4),
                         Text(
                           item.$2,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Color(0xFF586982),
-                          ),
+                          style: const TextStyle(fontSize: 12, color: mutedInk),
                         ),
                       ],
                     ),

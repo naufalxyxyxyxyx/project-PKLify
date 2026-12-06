@@ -108,6 +108,7 @@ class LocalBackend {
     'locations': <LocalJson>[],
     'grades': <LocalJson>[],
     'audit': <LocalJson>[],
+    'notification_reads': <String, String>{},
   };
   void audit(LocalJson s, LocalJson u, int? id, String action, String detail) {
     rows(s, 'audit').add({
@@ -117,6 +118,54 @@ class LocalBackend {
       'detail': detail,
       'created_at': stamp,
     });
+  }
+
+  List<LocalJson> notifications(LocalJson s, LocalJson u) {
+    final reads = s['notification_reads'] as Map<String, dynamic>? ?? {};
+    final key = '${u['role']}:${u['id']}';
+    final lastRead = '${reads[key] ?? ''}';
+    final relevantActions = switch (u['role']) {
+      'siswa' => {
+        'pemeriksaan',
+        'location_review',
+        'penempatan_diubah',
+        'nilai_diterbitkan',
+      },
+      'guru' => {'activity', 'location_request', 'location_set'},
+      _ => {'akun_dibuat', 'penempatan_diubah'},
+    };
+    final list =
+        rows(s, 'audit')
+            .where((event) {
+              if (!relevantActions.contains(event['action'])) return false;
+              if (u['role'] == 'admin') return true;
+              final id = event['siswa_id'];
+              if (id is! int) return false;
+              return u['role'] == 'siswa'
+                  ? id == u['id']
+                  : placement(s, id)?['guru_id'] == u['id'];
+            })
+            .map((event) {
+              final studentId = event['siswa_id'];
+              String? studentName;
+              if (studentId is int) {
+                final account = rows(
+                  s,
+                  'users',
+                ).where((account) => account['id'] == studentId).firstOrNull;
+                studentName = account?['nama'] as String?;
+              }
+              return <String, dynamic>{
+                ...event,
+                'student_name': studentName,
+                'unread': '${event['created_at']}'.compareTo(lastRead) > 0,
+              };
+            })
+            .toList()
+          ..sort(
+            (a, b) => '${b['created_at']}'.compareTo('${a['created_at']}'),
+          );
+    return list.take(30).toList();
   }
 
   void unpublish(LocalJson s, int id) {
@@ -197,9 +246,12 @@ class LocalBackend {
               (u['role'] == 'guru' &&
                   placement(s, v['id'])?['guru_id'] == u['id'])),
     );
+    final notices = notifications(s, u);
     return {
       'user': publicUser(u),
       'server_time': stamp,
+      'notifications': notices,
+      'unread_notifications': notices.where((n) => n['unread'] == true).length,
       'teachers': u['role'] == 'admin'
           ? rows(
               s,
@@ -263,7 +315,17 @@ class LocalBackend {
 
   void activate(LocalJson p, LocalJson r) {
     p.addAll({
-      for (final k in ['tempat', 'latitude', 'longitude']) k: r[k],
+      for (final k in [
+        'tempat',
+        'kontak_nama',
+        'kontak_telepon',
+        'latitude',
+        'longitude',
+        'work_days',
+        'start_time',
+        'end_time',
+      ])
+        if (r[k] != null) k: r[k],
       'radius': 40,
     });
   }
@@ -286,6 +348,7 @@ class LocalBackend {
           fail('Versi data lokal tidak didukung. Data tidak diubah.');
         }
         if (stored == null) await _state.put(txn, s);
+        s.putIfAbsent('notification_reads', () => <String, String>{});
         if (action == 'login') {
           final u = rows(s, 'users')
               .where(
@@ -309,6 +372,119 @@ class LocalBackend {
         if (u == null) fail('Sesi berakhir. Silakan login kembali.');
         if (action == 'logout') {
           _sessions.remove(token);
+          return {'success': true};
+        }
+        if (action == 'backup_export') {
+          role(u, ['admin']);
+          final files = await _files.find(txn);
+          final payload = <String, dynamic>{
+            'format': 'pklify-local-backup',
+            'version': 1,
+            'created_at': stamp,
+            'state': s,
+            'attachments': [
+              for (final file in files)
+                {'activity_id': file.key, 'base64': file.value},
+            ],
+          };
+          return {
+            'success': true,
+            'bytes': Uint8List.fromList(utf8.encode(jsonEncode(payload))),
+          };
+        }
+        if (action == 'backup_restore') {
+          role(u, ['admin']);
+          final backup = d['backup'];
+          if (backup is! Map ||
+              backup['format'] != 'pklify-local-backup' ||
+              backup['version'] != 1 ||
+              backup['state'] is! Map ||
+              backup['attachments'] is! List) {
+            fail('Format cadangan tidak dikenali. Data saat ini tetap aman.');
+          }
+          final restored = Map<String, dynamic>.from(backup['state'] as Map);
+          if (restored['version'] != 1 ||
+              ![
+                'users',
+                'placements',
+                'activities',
+                'locations',
+                'grades',
+                'audit',
+              ].every((key) => restored[key] is List)) {
+            fail('Isi cadangan tidak lengkap. Data saat ini tetap aman.');
+          }
+          if (!(restored['users'] as List).whereType<Map>().any(
+            (account) => account['role'] == 'admin',
+          )) {
+            fail(
+              'Cadangan tidak memiliki akun admin. Data saat ini tetap aman.',
+            );
+          }
+          for (final key in [
+            'users',
+            'placements',
+            'activities',
+            'locations',
+            'grades',
+            'audit',
+          ]) {
+            if ((restored[key] as List).any((row) => row is! Map)) {
+              fail('Isi cadangan tidak valid. Data saat ini tetap aman.');
+            }
+          }
+          final activities = (restored['activities'] as List)
+              .cast<Map>()
+              .map((a) => a['id'])
+              .toSet();
+          final restoredFiles = <int, String>{};
+          var totalBytes = 0;
+          for (final item in backup['attachments'] as List) {
+            if (item is! Map ||
+                item['activity_id'] is! int ||
+                item['base64'] is! String ||
+                !activities.contains(item['activity_id']) ||
+                restoredFiles.containsKey(item['activity_id'])) {
+              fail(
+                'Lampiran dalam cadangan tidak valid. Data saat ini tetap aman.',
+              );
+            }
+            final encoded = item['base64'] as String;
+            final decoded = base64Decode(encoded);
+            if (base64Encode(decoded) != encoded) {
+              fail('Lampiran dalam cadangan rusak. Data saat ini tetap aman.');
+            }
+            totalBytes += encoded.length;
+            if (totalBytes > 40 * 1024 * 1024) {
+              fail(
+                'Ukuran lampiran cadangan melewati batas penyimpanan lokal.',
+              );
+            }
+            restoredFiles[item['activity_id'] as int] = encoded;
+          }
+          final hasFiles = (restored['activities'] as List)
+              .whereType<Map>()
+              .where((a) => a['has_file'] == true)
+              .map((a) => a['id'])
+              .toSet();
+          if (!restoredFiles.keys.toSet().containsAll(hasFiles)) {
+            fail('Daftar lampiran tidak cocok dengan data kegiatan.');
+          }
+          await _state.put(txn, restored);
+          await _files.delete(txn);
+          for (final entry in restoredFiles.entries) {
+            await _files.record(entry.key).put(txn, entry.value);
+          }
+          _sessions.clear();
+          return {'success': true, 'restored': true};
+        }
+        if (action == 'mark_notifications_read') {
+          final reads = Map<String, dynamic>.from(
+            s['notification_reads'] as Map? ?? const {},
+          );
+          reads['${u['role']}:${u['id']}'] = stamp;
+          s['notification_reads'] = reads;
+          await _state.put(txn, s);
           return {'success': true};
         }
         if (action == 'overview') return {'success': true, ...overview(s, u)};
@@ -453,12 +629,12 @@ class LocalBackend {
       }
       if (r != null) {
         if (r['status'] != 'menunggu') fail('Pengajuan sudah diproses.');
-        if (!['disetujui', 'perlu_revisi'].contains(d['status'])) {
+        if (!['disetujui', 'perlu_revisi', 'ditolak'].contains(d['status'])) {
           fail('Keputusan tidak valid.');
         }
         r.addAll({
           'status': d['status'],
-          'feedback': required(d, 'feedback'),
+          'feedback': '${d['feedback'] ?? ''}'.trim(),
           'pemeriksa': u['nama'],
           'reviewed_at': stamp,
         });
@@ -466,6 +642,24 @@ class LocalBackend {
       } else {
         final lat = number(d['latitude']), lng = number(d['longitude']);
         if (lat.abs() > 90 || lng.abs() > 180) fail('Koordinat tidak valid.');
+        final days = '${d['work_days'] ?? '1,2,3,4,5'}';
+        final dayValues = days
+            .split(',')
+            .map((v) => int.tryParse(v.trim()))
+            .toList();
+        if (dayValues.isEmpty ||
+            dayValues.any((v) => v == null || v < 1 || v > 7) ||
+            dayValues.toSet().length != dayValues.length) {
+          fail('Pilih minimal satu hari kerja yang valid.');
+        }
+        final startTime = '${d['start_time'] ?? '08:00'}';
+        final endTime = '${d['end_time'] ?? '16:00'}';
+        final timePattern = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
+        if (!timePattern.hasMatch(startTime) ||
+            !timePattern.hasMatch(endTime) ||
+            startTime.compareTo(endTime) >= 0) {
+          fail('Jam kerja tidak valid.');
+        }
         final direct = action == 'location_set';
         if (!direct &&
             rows(
@@ -480,9 +674,14 @@ class LocalBackend {
           'pengaju': u['nama'],
           'tempat': required(d, 'tempat'),
           'alamat': required(d, 'alamat'),
+          'kontak_nama': required(d, 'kontak_nama'),
+          'kontak_telepon': required(d, 'kontak_telepon'),
           'reason': required(d, 'reason'),
           'latitude': lat,
           'longitude': lng,
+          'work_days': (dayValues.map((v) => v!).toList()..sort()).join(','),
+          'start_time': startTime,
+          'end_time': endTime,
           'base_version': version(s, id),
           'created_at': stamp,
           'feedback': '',
