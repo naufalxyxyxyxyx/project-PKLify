@@ -4,10 +4,15 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'local_backend.dart';
+import 'supabase_api.dart';
 import 'api_error.dart';
 export 'api_error.dart';
 
 class Api {
+  static const cloudUrl = String.fromEnvironment('SUPABASE_URL');
+  static const publicKey = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
+  static bool supabaseMode = false;
+  static final cloud = SupabaseApi(cloudUrl, publicKey);
   static bool localMode = false;
   static LocalBackend local = LocalBackend();
   static const base = String.fromEnvironment(
@@ -33,6 +38,9 @@ class Api {
     String? filename,
   ]) async {
     if (localMode) return local.call(action, data, token, bytes, filename);
+    if (supabaseMode) {
+      return cloud.call(action, data, bytes, filename);
+    }
     try {
       final uri = Uri.parse('$base/v2.php?action=$action');
       final client = _client ??= http.Client();

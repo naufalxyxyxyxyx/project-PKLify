@@ -44,7 +44,7 @@ void main() {
     );
     expect(find.textContaining('Kantor aktif'), findsOneWidget);
     final button = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Ajukan lokasi PKL'),
+      find.widgetWithText(FilledButton, 'Ajukan perubahan tempat PKL'),
     );
     expect(button.onPressed, isNull);
     await tester.drag(find.byType(ListView), const Offset(0, -600));
@@ -66,7 +66,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Konfirmasi'))
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Setujui'))
+          .onPressed,
+      isNotNull,
+    );
+    await tester.tap(find.text('Batal'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Minta perbaikan'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Kirim keputusan'),
+          )
           .onPressed,
       isNull,
     );
@@ -74,7 +86,9 @@ void main() {
     await tester.pump();
     expect(
       tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Konfirmasi'))
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Kirim keputusan'),
+          )
           .onPressed,
       isNotNull,
     );
@@ -94,6 +108,8 @@ void main() {
                 initial: {
                   'tempat': 'Kantor',
                   'alamat': 'Jalan uji',
+                  'kontak_nama': 'Pembimbing Uji',
+                  'kontak_telepon': '081234567890',
                   'latitude': -6.2,
                   'longitude': 106.8,
                   'reason': 'Pindah tempat',
@@ -123,6 +139,8 @@ void main() {
         }),
       );
       expect(sent?['base_version'], 7);
+      expect(sent?['kontak_nama'], 'Pembimbing Uji');
+      expect(sent?['work_days'], '1,2,3,4,5');
       expect(sent?['latitude'], -6.2);
       expect(sent?['reason'], 'Pindah tempat');
     },
@@ -137,6 +155,8 @@ void main() {
           initial: {
             'tempat': 'Kantor',
             'alamat': 'Jalan uji',
+            'kontak_nama': 'Pembimbing Uji',
+            'kontak_telepon': '081234567890',
             'latitude': 100,
             'longitude': 106.8,
             'reason': 'Uji',

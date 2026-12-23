@@ -1,0 +1,4 @@
+project_id = "pklify"
+[functions.pklify]
+# Public login and refresh. All other actions verify the bearer with Auth.
+verify_jwt = false

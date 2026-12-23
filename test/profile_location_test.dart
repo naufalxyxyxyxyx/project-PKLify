@@ -40,11 +40,20 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('Siswa Percobaan'), findsOneWidget);
           expect(find.textContaining('NIS: 123'), findsOneWidget);
+          Future<void> showDetails() async {
+            await tester.drag(
+              find.byType(ListView).first,
+              const Offset(0, -550),
+            );
+            await tester.pumpAndSettle();
+          }
+
           if (state == 'kosong') {
             expect(
               find.textContaining('Tempat PKL belum diisi'),
               findsOneWidget,
             );
+            await showDetails();
             await tester.tap(find.text('Ajukan tempat PKL'));
             await tester.pumpAndSettle();
             expect(find.byType(LocationPage), findsOneWidget);
@@ -56,13 +65,20 @@ void main() {
               find.textContaining('Status: Perlu perbaikan'),
               findsOneWidget,
             );
-            expect(find.text('Catatan guru: Periksa titik'), findsOneWidget);
+            final note = find.text('Catatan guru: Periksa titik');
+            await tester.scrollUntilVisible(
+              note,
+              150,
+              scrollable: find.byType(Scrollable).first,
+            );
+            expect(note, findsOneWidget);
           } else {
             expect(find.textContaining('Tempat PKL: Kantor B'), findsOneWidget);
             expect(
               find.textContaining('Status: Menunggu persetujuan guru'),
               findsOneWidget,
             );
+            await showDetails();
             if (state == 'pindah') {
               expect(
                 find.textContaining(

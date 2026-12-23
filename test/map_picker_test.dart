@@ -140,13 +140,27 @@ void main() {
         ),
       ),
     );
-    await tester.ensureVisible(find.text('Pilih lokasi di peta'));
+    await tester.scrollUntilVisible(
+      find.text('Pilih lokasi di peta'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.text('Pilih lokasi di peta'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView), const Offset(0, 1600));
     await tester.pumpAndSettle();
     expect(find.text('Kantor peta'), findsOneWidget);
     expect(find.text('Jalan peta'), findsOneWidget);
+    expect(find.byType(TextField), findsNWidgets(5));
+    await tester.scrollUntilVisible(
+      find.textContaining('Titik tersimpan: -6.2, 106.8'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Pilih lokasi di peta'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('Titik tersimpan: -6.2, 106.8'), findsOneWidget);
-    expect(find.byType(TextField), findsNWidgets(3));
     await tester.tap(find.text('Pilih lokasi di peta'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Titik tersimpan: -6.2, 106.8'), findsOneWidget);

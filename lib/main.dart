@@ -11,6 +11,7 @@ import 'lazy_sections.dart';
 import 'uploads.dart';
 import 'locations.dart';
 import 'app_ui.dart';
+import 'schedule_card.dart';
 
 typedef Json = Map<String, dynamic>;
 List<Json> rows(dynamic v) => (v as List? ?? [])
@@ -19,7 +20,8 @@ List<Json> rows(dynamic v) => (v as List? ?? [])
 String day([DateTime? d]) =>
     (d ?? DateTime.now()).toIso8601String().substring(0, 10);
 void main() {
-  Api.localMode = const bool.fromEnvironment('LOCAL_DEMO', defaultValue: true);
+  Api.localMode = const bool.fromEnvironment('LOCAL_DEMO');
+  Api.supabaseMode = !Api.localMode && !const bool.hasEnvironment('API_BASE_URL');
   runApp(const PklifyApp());
 }
 
@@ -418,6 +420,9 @@ class _HomeState extends State<Home> {
   bool get admin => widget.user['role'] == 'admin';
   List<Json> get students => _students;
   List<Json> get acts => _activities;
+  String get scheduleDate => Api.localMode
+      ? day()
+      : (data?['server_time'] as String? ?? day()).substring(0, 10);
   @override
   void initState() {
     super.initState();
@@ -660,9 +665,12 @@ class _HomeState extends State<Home> {
         ),
       ),
     );
-    if (!mounted || unread == 0 || !Api.localMode) return;
+    if (!mounted || unread == 0 || !(Api.localMode || Api.supabaseMode)) return;
     try {
-      await Api.call('mark_notifications_read');
+      await Api.call('mark_notifications_read', {
+        if (Api.supabaseMode && notifications.isNotEmpty)
+          'through': notifications.first['id'],
+      });
       await refresh();
     } catch (_) {
       // Keep the badge visible if marking the notices as read fails.
@@ -761,6 +769,7 @@ class _HomeState extends State<Home> {
       }
       final s = students.first;
       final p = s['placement'];
+      final schedule = p == null ? null : PklSchedule(p, rows(s['calendar']), scheduleDate);
       return [
         banner(
           'Halo, ${accountLabel(widget.user['nama'])} 👋',
@@ -776,11 +785,7 @@ class _HomeState extends State<Home> {
           ('${a.where((r) => r['kind'] == 'jurnal').length}', 'Jurnal'),
           ('${a.where((r) => r['kind'] == 'izin').length}', 'Izin'),
         ]),
-        if (p != null)
-          tile(
-            'Jadwal PKL',
-            '${p['start_date']} — ${p['end_date']}\n${workDays(p['work_days'])} • ${p['start_time']}–${p['end_time']}\nRadius presensi ${p['radius']} m',
-          ),
+        if (schedule != null) ScheduleCard(schedule),
         if (p?['latitude'] == null)
           tile(
             'Lokasi belum ditentukan',
@@ -841,8 +846,23 @@ class _HomeState extends State<Home> {
                         color: ['pulang', 'izin'].contains(action.$1)
                             ? brandTeal
                             : blue,
-                        onTap: () =>
-                            edit(ActivityForm(kind: action.$1, placement: p)),
+                        onTap: () {
+                          if (action.$1 == 'masuk' || action.$1 == 'pulang') {
+                            if (schedule != null && scheduleDate != day(schedule.today)) {
+                              refresh();
+                              return;
+                            }
+                            if (schedule == null || !schedule.working(schedule.today)) {
+                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                content: Text(schedule == null
+                                    ? 'Hubungi admin untuk mengatur penempatan PKL.'
+                                    : '${schedule.headline}. ${schedule.nextShift}'),
+                              ));
+                              return;
+                            }
+                          }
+                          edit(ActivityForm(kind: action.$1, placement: p));
+                        },
                       ),
                     ),
                   )
@@ -921,7 +941,7 @@ class _HomeState extends State<Home> {
             return tile(
               '${accountLabel(s['user']['nama'])} • ${s['user']['identity']}',
               '${s['placement']?['tempat'] ?? 'Belum ada penempatan'}\n${(s['activities'] as List).length} aktivitas',
-              tap: () => edit(StudentDetail(student: s, teacher: !admin)),
+              tap: () => edit(StudentDetail(student: s, teacher: !admin, today: scheduleDate)),
             );
           }),
         LazySection.single(
@@ -1346,71 +1366,248 @@ class _HomeState extends State<Home> {
   }
 }
 
-class PlacementForm extends StatelessWidget {
-  const PlacementForm({
-    super.key,
-    required this.student,
-    required this.teachers,
-  });
+class PlacementForm extends StatefulWidget {
+  const PlacementForm({super.key, required this.student, required this.teachers});
   final Json student;
   final List<Json> teachers;
+
+  @override
+  State<PlacementForm> createState() => _PlacementFormState();
+}
+
+class _PlacementFormState extends State<PlacementForm> {
+  late final Json placement = widget.student['placement'] as Json? ?? {};
+  late String? teacher = widget.teachers.any(
+    (t) => '${t['id']}' == '${placement['guru_id']}',
+  ) ? '${placement['guru_id']}' : null;
+  late DateTime start = DateTime.tryParse('${placement['start_date']}') ??
+      DateUtils.dateOnly(DateTime.now());
+  late DateTime end = DateTime.tryParse('${placement['end_date']}') ??
+      start.add(const Duration(days: 90));
+  late final days = '${placement['work_days'] ?? '1,2,3,4,5'}'
+      .split(',').map(int.tryParse).whereType<int>().toSet();
+  late final holidays = '${placement['holidays'] ?? ''}'
+      .split(RegExp(r'[\s,]+')).where((s) => s.isNotEmpty).toSet();
+  late String arrival = '${placement['start_time'] ?? '08:00'}'.substring(0, 5);
+  late String departure = '${placement['end_time'] ?? '16:00'}'.substring(0, 5);
+  String reason = '';
+  bool saving = false;
+  String? error;
+
+  String dateLabel(DateTime date) => day(date).split('-').reversed.join('/');
+
+  Future<void> pickDate({required bool first}) async {
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: first ? start : end,
+      firstDate: first ? DateTime(1900) : start,
+      lastDate: DateTime(2200),
+      helpText: first ? 'Tanggal mulai PKL' : 'Tanggal selesai PKL',
+      cancelText: 'Batal', confirmText: 'Pilih',
+    );
+    if (!mounted || selected == null) return;
+    setState(() {
+      if (first) {
+        start = selected;
+        if (end.isBefore(start)) end = start;
+      } else {
+        end = selected;
+      }
+    });
+  }
+
+  Future<void> addHoliday() async {
+    final selected = await showDatePicker(
+      context: context, firstDate: start, lastDate: end, initialDate: start,
+      helpText: 'Pilih hari libur', cancelText: 'Batal', confirmText: 'Tambah',
+    );
+    if (mounted && selected != null) setState(() => holidays.add(day(selected)));
+  }
+
+  Future<void> pickTime(bool entering) async {
+    final parts = (entering ? arrival : departure).split(':');
+    final selected = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: int.parse(parts.first), minute: int.parse(parts.last)),
+      helpText: entering ? 'Jam masuk' : 'Jam pulang',
+      cancelText: 'Batal', confirmText: 'Pilih',
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+        child: child!,
+      ),
+    );
+    if (!mounted || selected == null) return;
+    final value = '${selected.hour.toString().padLeft(2, '0')}:${selected.minute.toString().padLeft(2, '0')}';
+    setState(() {
+      if (entering) {
+        arrival = value;
+      } else {
+        departure = value;
+      }
+    });
+  }
+
+  String? get problem {
+    if (teacher == null) return 'Pilih guru pembimbing.';
+    if (end.difference(start).inDays > 732) return 'Periode PKL maksimal dua tahun.';
+    if (days.isEmpty) return 'Pilih minimal satu hari kerja.';
+    if (arrival.compareTo(departure) >= 0) return 'Jam pulang harus setelah jam masuk.';
+    if (holidays.any((h) => h.compareTo(day(start)) < 0 || h.compareTo(day(end)) > 0)) {
+      return 'Hapus tanggal libur di luar periode PKL atau ubah periode.';
+    }
+    if (reason.trim().isEmpty) return 'Isi alasan penempatan atau perubahan.';
+    return null;
+  }
+
+  Future<void> save() async {
+    if (saving) return;
+    final message = problem;
+    if (message != null) {
+      setState(() => error = message);
+      return;
+    }
+    final changedTeacher = placement.isNotEmpty && '${placement['guru_id']}' != teacher;
+    if (placement.isNotEmpty) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Simpan perubahan penempatan?'),
+          content: Text(
+            '${changedTeacher ? "Pergantian guru membatalkan pengajuan lokasi yang masih menunggu. " : ""}'
+            'Nilai yang sudah terbit akan kembali ke draf.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Simpan')),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+    }
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      await Api.call('placement', {
+        'siswa_id': widget.student['user']['id'],
+        'guru_id': teacher,
+        'start_date': day(start), 'end_date': day(end),
+        'work_days': (days.toList()..sort()).join(','),
+        'start_time': arrival, 'end_time': departure,
+        'holidays': (holidays.toList()..sort()).join(','),
+        'reason': reason.trim(),
+      });
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          error = '$e';
+          saving = false;
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final p = student['placement'] as Json? ?? {};
-    String v(String k, [String fallback = '']) => '${p[k] ?? fallback}';
-    return DataForm(
-      title: 'Penempatan ${accountLabel(student['user']['nama'])}',
-      description:
-          'Guru tersedia: ${teachers.map((t) => "ID ${t['id']}: ${accountLabel(t['nama'])}").join('; ')}.\nAtur guru dan jadwal di sini. Titik dan alamat diatur melalui menu Lokasi PKL pada beranda. Perubahan guru membatalkan pengajuan lokasi yang menunggu. Perubahan jadwal mengembalikan nilai terbit ke draf.',
-      fields: [
-        Field(
-          'guru_id',
-          'ID guru pembimbing',
-          value: v(
-            'guru_id',
-            teachers.isEmpty ? '' : '${teachers.first['id']}',
-          ),
+    const names = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+    final user = widget.student['user'];
+    return Scaffold(
+      appBar: AppBar(title: const Text('Penempatan PKL')),
+      body: AbsorbPointer(
+        absorbing: saving,
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Text(accountLabel(user['nama']), style: Theme.of(context).textTheme.titleLarge),
+            Text('NIS ${user['identity']}'),
+            const SizedBox(height: 20),
+            if (widget.teachers.isEmpty)
+              const Text('Buat akun guru terlebih dahulu untuk mengatur penempatan.')
+            else
+              DropdownButtonFormField<String>(
+                initialValue: teacher,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Guru pembimbing'),
+                items: [
+                  for (final t in widget.teachers)
+                    DropdownMenuItem(
+                      value: '${t['id']}',
+                      child: Text('${accountLabel(t['nama'])} • ${t['identity']}',
+                          overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (value) => setState(() => teacher = value),
+              ),
+            const SizedBox(height: 16),
+            Card(child: Column(children: [
+              for (final first in [true, false])
+                ListTile(
+                  leading: const Icon(Icons.calendar_month_outlined),
+                  title: Text(first ? 'Mulai PKL' : 'Selesai PKL'),
+                  trailing: Text(dateLabel(first ? start : end)),
+                  onTap: () => pickDate(first: first),
+                ),
+            ])),
+            Text('Hari kerja', style: Theme.of(context).textTheme.titleMedium),
+            Wrap(spacing: 6, children: [
+              for (int i = 1; i <= 7; i++)
+                FilterChip(
+                  label: Text(names[i - 1]),
+                  selected: days.contains(i),
+                  onSelected: (selected) => setState(() {
+                    if (selected) {
+                      days.add(i);
+                    } else {
+                      days.remove(i);
+                    }
+                  }),
+                ),
+            ]),
+            const SizedBox(height: 12),
+            Card(child: Column(children: [
+              for (final entering in [true, false])
+                ListTile(
+                  leading: const Icon(Icons.schedule),
+                  title: Text(entering ? 'Jam masuk' : 'Jam pulang'),
+                  trailing: Text(entering ? arrival : departure),
+                  onTap: () => pickTime(entering),
+                ),
+            ])),
+            const Text('Tanggal libur tidak dihitung sebagai hari kerja.'),
+            Wrap(spacing: 8, children: [
+              for (final h in (holidays.toList()..sort()))
+                InputChip(
+                  label: Text(h.split('-').reversed.join('/')),
+                  onDeleted: () => setState(() => holidays.remove(h)),
+                ),
+              ActionChip(
+                avatar: const Icon(Icons.add),
+                label: const Text('Tambah hari libur'),
+                onPressed: addHoliday,
+              ),
+            ]),
+            const SizedBox(height: 16),
+            TextFormField(
+              initialValue: reason,
+              onChanged: (value) => reason = value,
+              decoration: const InputDecoration(labelText: 'Alasan penempatan atau perubahan'),
+              maxLines: 2,
+            ),
+            if (error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: saving || widget.teachers.isEmpty ? null : save,
+              child: Text(saving ? 'Menyimpan…' : 'Simpan penempatan'),
+            ),
+          ],
         ),
-        const Field('reason', 'Alasan pengaturan atau perubahan penempatan'),
-        Field(
-          'start_date',
-          'Tanggal mulai YYYY-MM-DD',
-          value: v('start_date', day()),
-        ),
-        Field(
-          'end_date',
-          'Tanggal selesai YYYY-MM-DD',
-          value: v(
-            'end_date',
-            day(DateTime.now().add(const Duration(days: 90))),
-          ),
-        ),
-        Field(
-          'work_days',
-          'Hari kerja 1=Senin … 7=Minggu',
-          value: v('work_days', '1,2,3,4,5'),
-        ),
-        Field(
-          'start_time',
-          'Jam masuk HH:MM',
-          value: v('start_time', '08:00').substring(0, 5),
-        ),
-        Field(
-          'end_time',
-          'Jam pulang HH:MM',
-          value: v('end_time', '16:00').substring(0, 5),
-        ),
-        Field(
-          'holidays',
-          'Tanggal libur YYYY-MM-DD, pisahkan koma',
-          value: v('holidays'),
-          optional: true,
-          lines: 3,
-        ),
-      ],
-      submit: (d) async {
-        await Api.call('placement', {...d, 'siswa_id': student['user']['id']});
-      },
+      ),
     );
   }
 }
@@ -1856,7 +2053,9 @@ class StudentDetail extends StatelessWidget {
     super.key,
     required this.student,
     required this.teacher,
+    required this.today,
   });
+  final String today;
   final Json student;
   final bool teacher;
   @override
@@ -1874,6 +2073,8 @@ class StudentDetail extends StatelessWidget {
               '${student['placement']?['tempat'] ?? 'Penempatan belum ditentukan'}',
             ),
           ),
+          if (student['placement'] != null)
+            LazySection.single(ScheduleCard(PklSchedule(student['placement'], calendar, today))),
           LazySection.single(const Text('Rekap hari kerja', style: heading)),
           if (calendar.isEmpty)
             LazySection.single(const Text('Belum ada hari PKL yang berjalan.')),
