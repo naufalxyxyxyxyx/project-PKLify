@@ -113,7 +113,7 @@ try {
    $reason=required2($d,'reason',2000);
    locationSupersede2($id,$u['id'],'Guru pembimbing diganti: '.$reason.'. Ajukan kembali kepada guru baru.');
   }
-  query2('INSERT INTO p2_placements VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE guru_id=VALUES(guru_id),tempat=VALUES(tempat),latitude=VALUES(latitude),longitude=VALUES(longitude),radius=VALUES(radius),start_date=VALUES(start_date),end_date=VALUES(end_date),work_days=VALUES(work_days),start_time=VALUES(start_time),end_time=VALUES(end_time),holidays=VALUES(holidays)',[$id,$guru,$old?$old['tempat']:'Belum ditentukan',$lat,$lng,$radius,$start,$end,$days,$st,$et,$holidays]);
+  query2('INSERT INTO p2_placements(siswa_id,guru_id,tempat,latitude,longitude,radius,start_date,end_date,work_days,start_time,end_time,holidays) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE guru_id=VALUES(guru_id),tempat=VALUES(tempat),latitude=VALUES(latitude),longitude=VALUES(longitude),radius=VALUES(radius),start_date=VALUES(start_date),end_date=VALUES(end_date),work_days=VALUES(work_days),start_time=VALUES(start_time),end_time=VALUES(end_time),holidays=VALUES(holidays)',[$id,$guru,$old?$old['tempat']:'Belum ditentukan',$lat,$lng,$radius,$start,$end,$days,$st,$et,$holidays]);
   query2('UPDATE p2_grades SET published_at=NULL WHERE siswa_id=?',[$id]);
   audit2($u,$id,'penempatan_diubah',json_encode($d)); $pdo->commit(); ok2();
  }

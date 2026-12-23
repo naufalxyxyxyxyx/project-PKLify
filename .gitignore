@@ -50,3 +50,8 @@ app.*.map.json
 # Uploaded student documents belong to runtime storage, not source control.
 /backend/private_uploads/*
 !/backend/private_uploads/.htaccess
+
+# Local Flutter configuration
+/pklify.local.json
+.env
+.env.*

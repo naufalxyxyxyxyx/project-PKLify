@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -6,6 +7,8 @@ import 'package:sembast/sembast_io.dart';
 import 'package:sembast/sembast_memory.dart';
 import 'package:pklify/api.dart';
 import 'package:pklify/local_backend.dart';
+
+import 'temporary_backend.dart';
 
 void main() {
   late Database db;
@@ -36,12 +39,85 @@ void main() {
     db = await databaseFactoryMemory.openDatabase(
       'test-${DateTime.now().microsecondsSinceEpoch}',
     );
-    backend = LocalBackend(open: () async => db, clock: () => clock);
-    student = await login('siswa', '2026101301', 'SiswaPkl!2026');
-    teacher = await login('guru', '198701012026101301', 'GuruPkl!2026');
-    admin = await login('admin', 'admin', 'AdminPkl!2026');
+    backend = TemporaryBackend(open: () async => db, clock: () => clock);
+    student = await login(
+      'siswa',
+      '2026101301',
+      TemporaryBackend.passwordFor('siswa'),
+    );
+    teacher = await login(
+      'guru',
+      '198701012026101301',
+      TemporaryBackend.passwordFor('guru'),
+    );
+    admin = await login(
+      'admin',
+      'admin',
+      TemporaryBackend.passwordFor('admin'),
+    );
   });
   tearDown(() async => db.close());
+  test(
+    'Notifikasi jurnal hanya untuk guru terkait dan bisa ditandai dibaca',
+    () async {
+      await journal();
+      Future<int> unread(String token) async =>
+          (await backend.call('overview', {}, token))['unread_notifications']
+              as int;
+      expect(await unread(teacher), 1);
+      expect(await unread(student), 0);
+      expect(await unread(admin), 0);
+      await backend.call('mark_notifications_read', {}, teacher);
+      expect(await unread(teacher), 0);
+    },
+  );
+
+  test('Cadangan admin memulihkan jurnal dan membatalkan sesi lama', () async {
+    await journal();
+    await expectLater(
+      backend.call('backup_export', {}, student),
+      throwsA(isA<ApiError>()),
+    );
+    final result = await backend.call('backup_export', {}, admin);
+    final backup = jsonDecode(utf8.decode(result['bytes'] as List<int>));
+    await expectLater(
+      backend.call('backup_restore', {'backup': {}}, admin),
+      throwsA(isA<ApiError>()),
+    );
+    expect((await overview(student))['activities'], hasLength(1));
+    await backend.call('backup_restore', {'backup': backup}, admin);
+    await expectLater(overview(student), throwsA(isA<ApiError>()));
+    student = await login(
+      'siswa',
+      '2026101301',
+      TemporaryBackend.passwordFor('siswa'),
+    );
+    expect(
+      (await overview(student))['activities'].single['title'],
+      'Belajar Flutter',
+    );
+  });
+
+  test('Libur dari admin tidak menjadi alpa dan presensi ditolak', () async {
+    final p = (await overview(student))['placement'] as Map<String, dynamic>;
+    await backend.call('placement', {
+      ...p,
+      'holidays': '2026-10-21',
+      'reason': 'Libur instansi',
+    }, admin);
+    clock = DateTime(2026, 10, 21, 19);
+    expect((await overview(teacher))['calendar'], isEmpty);
+    await expectLater(
+      backend.call('activity', {'kind': 'masuk', 'title': 'Masuk'}, student),
+      throwsA(
+        isA<ApiError>().having(
+          (e) => e.toString(),
+          'pesan',
+          contains('bukan jadwal PKL'),
+        ),
+      ),
+    );
+  });
   test('new accounts start empty and incorrect login fails', () async {
     final s = await overview(student), t = await overview(teacher);
     expect(s['activities'], isEmpty);
@@ -91,7 +167,11 @@ void main() {
         backend.call('overview', {}, student),
         throwsA(isA<ApiError>()),
       );
-      student = await login('siswa', '2026101301', 'SiswaPkl!2026');
+      student = await login(
+        'siswa',
+        '2026101301',
+        TemporaryBackend.passwordFor('siswa'),
+      );
       expect((await overview(student))['activities'], hasLength(1));
     },
   );
@@ -101,6 +181,8 @@ void main() {
       final proposal = {
         'tempat': 'Kantor',
         'alamat': 'Jalan uji',
+        'kontak_nama': 'Pembimbing Uji',
+        'kontak_telepon': '081234567890',
         'latitude': -6.2,
         'longitude': 106.8,
         'reason': 'Tempat PKL',
@@ -169,6 +251,8 @@ void main() {
         'siswa_id': 3,
         'tempat': 'Kantor',
         'alamat': 'Jalan',
+        'kontak_nama': 'Pembimbing Uji',
+        'kontak_telepon': '081234567890',
         'latitude': -6.2,
         'longitude': 106.8,
         'reason': 'Uji',
@@ -243,9 +327,13 @@ void main() {
       'role': 'guru',
       'nama': 'Guru lain',
       'identity': 'guru2',
-      'password': 'Password123',
+      'password': TemporaryBackend.passwordFor('additional'),
     }, admin);
-    final other = await login('guru', 'guru2', 'Password123');
+    final other = await login(
+      'guru',
+      'guru2',
+      TemporaryBackend.passwordFor('additional'),
+    );
     expect((await backend.call('overview', {}, other))['students'], isEmpty);
     await journal();
     final id = (await overview(student))['activities'][0]['id'];
@@ -265,13 +353,21 @@ void main() {
       final path = '${temp.path}/demo.db';
       try {
         var disk = await databaseFactoryIo.openDatabase(path);
-        backend = LocalBackend(open: () async => disk, clock: () => clock);
-        student = await login('siswa', '2026101301', 'SiswaPkl!2026');
+        backend = TemporaryBackend(open: () async => disk, clock: () => clock);
+        student = await login(
+          'siswa',
+          '2026101301',
+          TemporaryBackend.passwordFor('siswa'),
+        );
         await journal();
         await disk.close();
         disk = await databaseFactoryIo.openDatabase(path);
-        backend = LocalBackend(open: () async => disk, clock: () => clock);
-        teacher = await login('guru', '198701012026101301', 'GuruPkl!2026');
+        backend = TemporaryBackend(open: () async => disk, clock: () => clock);
+        teacher = await login(
+          'guru',
+          '198701012026101301',
+          TemporaryBackend.passwordFor('guru'),
+        );
         expect((await overview(teacher))['activities'], hasLength(1));
         await disk.close();
       } finally {

@@ -2,11 +2,22 @@
 // Run only with PHP CLI. Existing tables and accounts are never deleted.
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require __DIR__ . '/config.php';
+function initialPassword(string $role): string {
+ $name = 'PKLIFY_' . strtoupper($role) . '_PASSWORD';
+ $value = getenv($name);
+ if ($value === false || strlen($value) < 8) {
+  fwrite(STDERR, "Atur $name minimal 8 karakter sebelum menjalankan setup.\n");
+  exit(1);
+ }
+ return $value;
+}
 $pdo->exec(file_get_contents(__DIR__ . '/schema_v2.sql'));
+require __DIR__ . '/location_workflow_migration.php';
+ensureLocationWorkflowColumns($pdo);
 $accounts = [
- ['Admin PKLify','admin','admin','AdminPkl!2026'],
- ['Guru Percobaan','guru','198701012026101301','GuruPkl!2026'],
- ['Siswa Percobaan','siswa','2026101301','SiswaPkl!2026'],
+ ['Admin PKLify','admin','admin',initialPassword('admin')],
+ ['Guru Percobaan','guru','198701012026101301',initialPassword('guru')],
+ ['Siswa Percobaan','siswa','2026101301',initialPassword('siswa')],
 ];
 foreach ($accounts as $a) {
  $q=$pdo->prepare('INSERT IGNORE INTO p2_users(nama,role,identity,password) VALUES(?,?,?,?)');

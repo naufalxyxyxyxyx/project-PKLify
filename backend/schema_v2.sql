@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS p2_users (
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS p2_placements (
  siswa_id INT PRIMARY KEY, guru_id INT NOT NULL, tempat VARCHAR(150) NOT NULL DEFAULT '',
+ kontak_nama VARCHAR(150) NOT NULL DEFAULT '', kontak_telepon VARCHAR(30) NOT NULL DEFAULT '',
  latitude DOUBLE NULL, longitude DOUBLE NULL, radius INT NOT NULL DEFAULT 40,
  start_date DATE NOT NULL, end_date DATE NOT NULL, work_days VARCHAR(20) NOT NULL DEFAULT '1,2,3,4,5',
  start_time TIME NOT NULL DEFAULT '08:00:00', end_time TIME NOT NULL DEFAULT '16:00:00',
@@ -46,7 +47,10 @@ CREATE TABLE IF NOT EXISTS p2_downloads (
 CREATE TABLE IF NOT EXISTS p2_location_requests (
  id INT AUTO_INCREMENT PRIMARY KEY, siswa_id INT NOT NULL, actor_id INT NOT NULL,
  tempat VARCHAR(150) NOT NULL, alamat VARCHAR(500) NOT NULL,
+ kontak_nama VARCHAR(150) NOT NULL DEFAULT '', kontak_telepon VARCHAR(30) NOT NULL DEFAULT '',
  latitude DOUBLE NOT NULL, longitude DOUBLE NOT NULL,
+ work_days VARCHAR(20) NOT NULL DEFAULT '1,2,3,4,5',
+ start_time TIME NOT NULL DEFAULT '08:00:00', end_time TIME NOT NULL DEFAULT '16:00:00',
  reason TEXT NOT NULL, status VARCHAR(30) NOT NULL DEFAULT 'menunggu',
  feedback TEXT NOT NULL, reviewed_by INT NULL, created_at DATETIME NOT NULL,
  reviewed_at DATETIME NULL, base_version INT NOT NULL DEFAULT 0,
